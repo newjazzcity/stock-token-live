@@ -1,11 +1,13 @@
-// Trading halts from Nasdaq Trader's public halts list (RSS): https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts
-// Each row names the market (NASDAQ, NYSE, NYSE Arca, AMEX, ...), a reason code and, once known, the resumption time.
-// Coverage, stated plainly: this is Nasdaq Trader's list. It carries rows for NYSE, NYSE Arca and AMEX symbols too, but it is
-// not a guaranteed-complete NYSE halt feed. Reason codes: https://www.nasdaqtrader.com/Trader.aspx?id=TradeHaltCodes
+// Trading halts, from the exchanges' own public lists, read together:
+//   - NYSE's current trade halts (JSON): https://www.nyse.com/api/trade-halts/current (NYSE, NYSE American and Nasdaq names;
+//     "current" halts only, with the resumption time once known);
+//   - Nasdaq Trader's halts list (RSS): https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts (rows for NASDAQ, NYSE, NYSE Arca,
+//     AMEX, with reason codes: https://www.nasdaqtrader.com/Trader.aspx?id=TradeHaltCodes; it keeps old rows too).
+// Coverage, stated plainly: two exchange lists, not a consolidated tape. If only one can be read the answer says so.
 // Why it matters: Chainlink's 24/5 guide says halts are not flagged in its market status ("Trading Halts Are Not Explicitly
 // Flagged", https://docs.chain.link/data-streams/rwa-streams/24-5-us-equities-user-guide).
 
-export const HALTS_URL = 'https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts';
+export const HALTS_URL = 'https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts', NYSE_HALTS_URL = 'https://www.nyse.com/api/trade-halts/current';
 export const CODES = {
   T1: 'news pending', T2: 'news released', T3: 'news and resumption times', T5: 'single-stock trading pause', T6: 'extraordinary market activity',
   T7: 'single-stock pause / quotation-only period', T8: 'exchange-traded fund halt', T12: 'additional information requested by Nasdaq',
@@ -30,7 +32,16 @@ export function parseHalts(xml) {
     symbol: tag(it, 'IssueSymbol').toUpperCase(), name: tag(it, 'IssueName'), market: tag(it, 'Market'), code: tag(it, 'ReasonCode'),
     haltDate: iso(tag(it, 'HaltDate')), haltTime: tag(it, 'HaltTime').slice(0, 8), resumeDate: iso(tag(it, 'ResumptionDate')),
     resumeTradeTime: tag(it, 'ResumptionTradeTime').slice(0, 8),
+    source: 'Nasdaq Trader',
   })).filter(r => r.symbol);
+}
+// NYSE's current halts: every row is a halt in force unless its resumption time has passed.
+export function parseNyse(j) {
+  const list = j?.results?.tradeHalts;
+  if (!Array.isArray(list)) throw Error('not NYSE\'s trade-halts answer');
+  return list.map(h => ({symbol: String(h.symbol || '').toUpperCase(), name: h.issuerName || '', market: h.sourceExchange || '', code: null, reasonText: h.reason || '',
+    haltDate: h.formatedHaltDate || null, haltTime: String(h.formatedHaltTime || '').slice(0, 8), resumeDate: h.formatedResumptionDate || null,
+    resumeTradeTime: String(h.formatedResumptionTime || '').slice(0, 8), current: true, source: 'NYSE'})).filter(r => r.symbol);
 }
 
 // Is `symbol` halted at ET date/time `today`/`clock` ("HH:MM")? Active when:
@@ -41,12 +52,16 @@ export function haltFor(rows, symbol, today, clock) {
   const at = (d, t) => `${d} ${(t || '00:00:00').slice(0, 8)}`, now = at(today, clock.length === 5 ? clock + ':00' : clock);
   for (const r of mine.sort((a, b) => at(b.haltDate, b.haltTime).localeCompare(at(a.haltDate, a.haltTime)))) {
     const resumed = r.resumeTradeTime && at(r.resumeDate || r.haltDate, r.resumeTradeTime) <= now;
-    const label = `${r.code}${CODES[r.code] ? ` (${CODES[r.code]})` : ''}`;
+    const label = r.code ? `${r.code}${CODES[r.code] ? ` (${CODES[r.code]})` : ''}` : (r.reasonText || 'halt');
+    if (r.current && !resumed && at(r.haltDate, r.haltTime) <= now)
+      return {active: true, since: `${r.haltDate} ${r.haltTime} ET`, code: r.code, reason: label, market: r.market, source: r.source,
+        resumes: r.resumeTradeTime ? `${r.resumeDate || r.haltDate} ${r.resumeTradeTime} ET` : null, ...(r.haltDate < today ? {standing: true} : {})};
+    if (r.current) continue;
     if (r.haltDate === today && at(r.haltDate, r.haltTime) <= now && !resumed)
-      return {active: true, since: `${r.haltDate} ${r.haltTime} ET`, code: r.code, reason: label, market: r.market,
+      return {active: true, since: `${r.haltDate} ${r.haltTime} ET`, code: r.code, reason: label, market: r.market, source: r.source,
         resumes: r.resumeTradeTime ? `${r.resumeDate || r.haltDate} ${r.resumeTradeTime} ET` : null};
     if (r.haltDate && r.haltDate < today && STANDING.has(r.code) && !r.resumeTradeTime)
-      return {active: true, since: `${r.haltDate} ${r.haltTime} ET`, code: r.code, reason: label, market: r.market, resumes: null, standing: true};
+      return {active: true, since: `${r.haltDate} ${r.haltTime} ET`, code: r.code, reason: label, market: r.market, source: r.source, resumes: null, standing: true};
   }
   const last = mine[0];
   return {active: false, lastListed: last ? {since: `${last.haltDate} ${last.haltTime} ET`, code: last.code, resumed: last.resumeTradeTime ? `${last.resumeDate || last.haltDate} ${last.resumeTradeTime} ET` : null} : null};

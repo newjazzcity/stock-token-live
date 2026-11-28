@@ -63,10 +63,10 @@ test('halt rows: a 2019 row is not active; a standing SEC suspension with no res
   assert.throws(() => parseHalts('<html>blocked</html>'));
 });
 
-test('halts list unreadable during market hours: unknown, never live', async () => {
-  const r = await run('TSLA', world({halts: {status: 503}}));
+test('both halt lists unreadable during market hours: unknown, never live', async () => {
+  const r = await run('TSLA', world({halts: {status: 503}, nyse: {status: 500}}));
   assert.equal(r.verdict, 'unknown', r.why); assert.equal(r.live, false); assert.match(r.why, /halt can't be ruled out/);
-  const html = await run('TSLA', world({halts: '<html>please enable cookies</html>'}));
+  const html = await run('TSLA', world({halts: '<html>please enable cookies</html>', nyse: {status: 403}}));
   assert.equal(html.verdict, 'unknown', html.why);
 });
 
@@ -107,4 +107,22 @@ test('route: 400 without a token, JSON with open CORS for ?token=', async () => 
   const ok = await handle(new Request('https://x.test/stock/live?token=TSLA'), {fetch: f, now: OPEN});
   assert.equal(ok.status, 200); assert.equal(ok.headers.get('access-control-allow-origin'), '*');
   const j = await ok.json(); assert.equal(j.schema, 'stock-token-live/v1'); assert.equal(j.verdict, 'live');
+});
+
+test("NYSE's current-halts list: a halt there is halted; a passed resumption isn't", async () => {
+  const nyse = rows => ({totalCount: rows.length, results: {tradeHalts: rows}});
+  const row = (over = {}) => ({formatedHaltDate: '2026-12-01', formatedHaltTime: '10:30:00', symbol: 'TSLA', issuerName: 'Tesla', sourceExchange: 'Nasdaq', reason: 'News Pending', formatedResumptionDate: null, formatedResumptionTime: null, ...over});
+  const r = await run('TSLA', world({nyse: nyse([row()])}));
+  assert.equal(r.verdict, 'halted', r.why); assert.match(r.why, /News Pending/); assert.equal(r.halt.source, 'NYSE');
+  const back = await run('TSLA', world({nyse: nyse([row({formatedResumptionDate: '2026-12-01', formatedResumptionTime: '10:40:00'})])}));
+  assert.equal(back.verdict, 'live', back.why);
+});
+
+test('one halt list down: answered from the other, and the answer says so; both down: unknown', async () => {
+  const one = await run('TSLA', world({nyse: {status: 403}}));
+  assert.equal(one.verdict, 'live', one.why); assert.match(one.why, /only Nasdaq Trader's halt list could be read/);
+  const other = await run('TSLA', world({halts: {status: 503}}));
+  assert.equal(other.verdict, 'live', other.why); assert.match(other.why, /only NYSE's halt list could be read/);
+  const both = await run('TSLA', world({halts: {status: 503}, nyse: {status: 403}}));
+  assert.equal(both.verdict, 'unknown'); assert.equal(both.live, false);
 });

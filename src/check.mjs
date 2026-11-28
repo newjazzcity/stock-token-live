@@ -1,11 +1,11 @@
 // Is this stock token's price live? One answer, from four sources, for Robinhood Chain stock tokens:
 //   1. the exchange calendar (NYSE holidays, early closes and session hours)      src/calendar.mjs
-//   2. trading halts (Nasdaq Trader's public halts list)                           src/halts.mjs
+//   2. trading halts (NYSE's and Nasdaq Trader's public halt lists)               src/halts.mjs
 //   3. the Chainlink 24/5 feed on Robinhood Chain: its age, heartbeat and 0.5% deviation trigger
 //   4. the 24/7 Hyperliquid equity perp: how far the stock has moved since that feed last updated
 // Verdicts: live | stale | closed | halted | unknown. It fails closed: an input it can't read is never "live".
 import {session, et} from './calendar.mjs';
-import {HALTS_URL, parseHalts, haltFor} from './halts.mjs';
+import {HALTS_URL, NYSE_HALTS_URL, parseHalts, parseNyse, haltFor} from './halts.mjs';
 import {directory, feedsFor, readFeed, perpDrift, tokenOf, perpName} from './sources.mjs';
 
 export const SCHEMA = 'stock-token-live/v1';
@@ -50,16 +50,21 @@ export async function check(input, {fetch = globalThis.fetch, now = Date.now()} 
 
   // Market hours: a halt freezes the stock while the feed's market status still reads open (Chainlink: halts are not flagged).
   const t = et(now);
-  let halt;
-  try { const r = await fetch(HALTS_URL, {headers: {'user-agent': 'stock-token-live/1'}, signal: AbortSignal.timeout(15000)}); if (!r.ok) throw Error('answered ' + r.status);
-    halt = haltFor(parseHalts(await r.text()), symbol, t.date, t.clock); } catch (e) { return answer('unknown', `the halts list is unreadable (${e.message}), so a halt can't be ruled out. ${last}${moved}.`, {halt: {error: e.message}}); }
+  const read = async (url, parse, asText) => { const r = await fetch(url, {headers: {'user-agent': 'Mozilla/5.0 (stock-token-live/1)'}, signal: AbortSignal.timeout(15000)});
+    if (!r.ok) throw Error('answered ' + r.status); return parse(asText ? await r.text() : await r.json()); };
+  const [ny, nq] = await Promise.allSettled([read(NYSE_HALTS_URL, parseNyse, false), read(HALTS_URL, parseHalts, true)]);
+  const lists = {nyse: ny.status === 'fulfilled' ? 'read' : String(ny.reason?.message || ny.reason), nasdaqTrader: nq.status === 'fulfilled' ? 'read' : String(nq.reason?.message || nq.reason)};
+  if (ny.status !== 'fulfilled' && nq.status !== 'fulfilled')
+    return answer('unknown', `neither halt list could be read (NYSE: ${lists.nyse}; Nasdaq Trader: ${lists.nasdaqTrader}), so a halt can't be ruled out. ${last}${moved}.`, {halt: {error: 'both lists unreadable', lists}});
+  const halt = {...haltFor([...(ny.value || []), ...(nq.value || [])], symbol, t.date, t.clock), lists};
   out.halt = halt;
+  const partial = ny.status !== 'fulfilled' || nq.status !== 'fulfilled' ? ` (only ${ny.status === 'fulfilled' ? "NYSE's" : "Nasdaq Trader's"} halt list could be read)` : '';
   if (halt.active) return answer('halted', `${symbol} is halted: ${halt.reason}, since ${halt.since}${halt.resumes ? `, resuming ${halt.resumes}` : ', no resumption listed yet'}. ${last}${moved}.`);
 
   const where = sess.state === 'regular' ? 'core session' : sess.state === 'extended' ? sess.why : `off-hours (${sess.why}; overnight venues are thin and their hours aren't published)`;
   if (ageS > feed.heartbeatS + HEARTBEAT_GRACE_S) return answer('stale', `${where}, but ${last}: past its ${ago(feed.heartbeatS)} heartbeat${moved}.`);
   if (drift != null && Math.abs(drift) > STALE_FACTOR * feed.deviationPct && ageS > MIN_AGE_S)
     return answer('stale', `${where}, but the feed isn't tracking: ${last}${moved}, more than ${STALE_FACTOR}x its ${feed.deviationPct}% update trigger.`);
-  if (drift == null) return answer('live', `${where}; ${last}, within its ${ago(feed.heartbeatS)} heartbeat (no 24/7 perp to cross-check the move).`);
-  return answer('live', `${where}; ${last}${moved}, inside its ${feed.deviationPct}% update trigger.`);
+  if (drift == null) return answer('live', `${where}; ${last}, within its ${ago(feed.heartbeatS)} heartbeat (no 24/7 perp to cross-check the move); no halt listed${partial}.`);
+  return answer('live', `${where}; ${last}${moved}, inside its ${feed.deviationPct}% update trigger; no halt listed${partial}.`);
 }

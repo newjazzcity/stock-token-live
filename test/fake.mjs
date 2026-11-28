@@ -26,6 +26,7 @@ export function fakeFetch(world) {
     const ok = body => new Response(typeof body === 'string' ? body : JSON.stringify(body), {status: 200});
     if (u.includes('reference-data-directory')) return world.directory?.status ? new Response('x', {status: world.directory.status}) : ok(world.directory || DIRECTORY);
     if (u.includes('nasdaqtrader.com')) return world.halts?.status ? new Response('x', {status: world.halts.status}) : ok(world.halts ?? haltsXml([]));
+    if (u.includes('nyse.com/api/trade-halts')) return world.nyse?.status ? new Response('x', {status: world.nyse.status}) : ok(world.nyse ?? {totalCount: 0, results: {tradeHalts: []}});
     if (u.includes('hyperliquid')) {
       const b = JSON.parse(init.body);
       if (b.type === 'metaAndAssetCtxs') { const names = Object.keys(world.marks || {}); return ok([{universe: names.map(name => ({name}))}, names.map(n => ({markPx: String(world.marks[n])}))]); }
