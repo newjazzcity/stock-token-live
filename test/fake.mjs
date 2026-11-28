@@ -29,8 +29,9 @@ export function fakeFetch(world) {
     if (u.includes('nyse.com/api/trade-halts')) return world.nyse?.status ? new Response('x', {status: world.nyse.status}) : ok(world.nyse ?? {totalCount: 0, results: {tradeHalts: []}});
     if (u.includes('hyperliquid')) {
       const b = JSON.parse(init.body);
+      if (world.hlDown) return new Response('x', {status: 502});
       if (b.type === 'metaAndAssetCtxs') { const names = Object.keys(world.marks || {}); return ok([{universe: names.map(name => ({name}))}, names.map(n => ({markPx: String(world.marks[n])}))]); }
-      if (b.type === 'candleSnapshot') { const px = world.atUpdate?.[b.req.coin]; const t0 = b.req.startTime; return ok(px == null ? [] : [{t: t0, T: b.req.endTime, c: String(px)}]); }
+      if (b.type === 'candleSnapshot') { const px = world.atUpdate?.[b.req.coin]; const t0 = b.req.startTime; return ok(px == null ? [] : [{t: t0, T: b.req.endTime, o: String(px), c: String(world.closeAfter?.[b.req.coin] ?? px)}]); }
     }
     if (u.includes('robinhood')) {
       const {method, params} = JSON.parse(init.body);

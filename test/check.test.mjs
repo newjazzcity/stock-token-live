@@ -126,3 +126,34 @@ test('one halt list down: answered from the other, and the answer says so; both 
   const both = await run('TSLA', world({halts: {status: 503}, nyse: {status: 403}}));
   assert.equal(both.verdict, 'unknown'); assert.equal(both.live, false);
 });
+
+// Codex #264 round 1
+test('the perp reference is down during a session: unknown, not live; a symbol with no perp still gets the age answer', async () => {
+  const down = await run('TSLA', world({hlDown: true}));
+  assert.equal(down.verdict, 'unknown', down.why); assert.match(down.why, /couldn't be read/);
+  const noCandle = await run('TSLA', world({atUpdate: {}}));
+  assert.equal(noCandle.verdict, 'unknown', noCandle.why);
+  assert.equal((await run('SGOV', world())).verdict, 'live');
+  const closed = await run('TSLA', world({hlDown: true}), etMs('2026-11-28', '12:00', -5));
+  assert.equal(closed.verdict, 'closed', 'closed stays closed without the perp');
+});
+
+test('the price at the feed update is the containing candle\'s open, not its later close', async () => {
+  // the perp was 400 at the update, ran to 406 before that candle closed, and is 406 now: a 1.5% move, not zero
+  const r = await run('TSLA', world({feeds: {[TSLA_PROXY]: [400, OPEN - 30 * MIN]}, marks: {'xyz:TSLA': 406}, atUpdate: {'xyz:TSLA': 400}, closeAfter: {'xyz:TSLA': 406}}));
+  assert.equal(r.perp.atUpdate, 400); assert.equal(r.perp.driftPct, 1.5); assert.equal(r.verdict, 'stale', r.why);
+});
+
+test('a newer resumption on either list supersedes an older standing halt', () => {
+  const rows = parseHalts(haltsXml([haltRow('ACME', '11/27/2026', '09:45:00.000', 'T12'), haltRow('ACME', '11/30/2026', '09:50:00.000', 'T3', 'NASDAQ', {date: '11/30/2026', time: '10:00:00.000'})]));
+  assert.equal(haltFor(rows, 'ACME', '2026-11-30', '11:00:00').active, false);
+  assert.equal(haltFor(rows, 'ACME', '2026-11-30', '09:55:00').active, true, 'before the resumption it is still halted');
+});
+
+test('halt start and resumption are compared to the second', () => {
+  const rows = parseHalts(haltsXml([haltRow('ACME', '12/01/2026', '10:00:20.000', 'LUDP', 'NASDAQ', {date: '12/01/2026', time: '10:05:30.000'})]));
+  assert.equal(haltFor(rows, 'ACME', '2026-12-01', '10:00:45').active, true);
+  assert.equal(haltFor(rows, 'ACME', '2026-12-01', '10:00:10').active, false);
+  assert.equal(haltFor(rows, 'ACME', '2026-12-01', '10:05:20').active, true);
+  assert.equal(haltFor(rows, 'ACME', '2026-12-01', '10:05:31').active, false);
+});
