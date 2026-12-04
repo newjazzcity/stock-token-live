@@ -1,0 +1,14 @@
+{
+  "name": "stock-token-live",
+  "version": "0.1.0",
+  "description": "Is this stock token's price live? Exchange calendar, trading halts, Chainlink 24/5 feed age and 24/7 perp drift for Robinhood Chain stock tokens.",
+  "type": "module",
+  "license": "MIT",
+  "author": "New Jazz City",
+  "bin": {"stock-token-live": "bin/cli.mjs"},
+  "exports": {".": "./src/check.mjs", "./route": "./src/route.mjs", "./calendar": "./src/calendar.mjs", "./halts": "./src/halts.mjs"},
+  "files": ["src", "bin", "README.md", "LICENSE"],
+  "engines": {"node": ">=18"},
+  "scripts": {"test": "node --test test/*.test.mjs"},
+  "keywords": ["robinhood-chain", "stock-tokens", "chainlink", "market-hours", "trading-halts", "oracle", "agents"]
+}
