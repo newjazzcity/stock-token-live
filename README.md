@@ -13,7 +13,7 @@ Tokenized stocks keep trading onchain while the exchange is shut, so an agent ca
 
 | verdict | meaning |
 |---|---|
-| `live` | An exchange session is on, no halt is listed, and the feed is tracking: inside its heartbeat, and the 24/7 perp hasn't moved past 2× the feed's update trigger since its last update. |
+| `live` | A trading day (not a weekend or holiday), no halt is listed, and the feed is tracking: inside its heartbeat, and the 24/7 perp hasn't moved past 2× the feed's update trigger since its last update. The reason names the session: core, extended, or off-hours. Off-hours means no NYSE market is open and overnight venues are thin, so treat an off-hours `live` as a tracked price, not a deep market. |
 | `stale` | A session is on, but the feed isn't tracking: past its heartbeat, or the perp moved more than 2× its 0.5% trigger (and the feed is over 5 minutes old) with no update. |
 | `closed` | Weekend, holiday, or after the last session before one. A frozen price is expected; the answer still shows the 24/7 drift since the feed's last update and a rolled-forward fair price. |
 | `halted` | The stock is on an exchange halt list now (no resumption yet, or a standing suspension with none listed). |
